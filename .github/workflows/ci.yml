@@ -5,6 +5,12 @@ on:
     branches: [main]
     tags: ['v[0-9]*']
   pull_request:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to publish
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -12,14 +18,18 @@ permissions:
 jobs:
   build:
     runs-on: windows-2025
+    env:
+      RELEASE_TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
     outputs:
       package: ${{ steps.package.outputs.name }}
+      tag: ${{ steps.package.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
           persist-credentials: false
       - name: Configure
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+        run: cmake -S . -B build -A x64
       - name: Build
         run: cmake --build build --config Release
       - name: Test
@@ -33,10 +43,11 @@ jobs:
           $packages = @(Get-ChildItem -LiteralPath out -Filter '*.zip' -File)
           if ($packages.Count -ne 1) { throw 'Expected one portable ZIP.' }
           $name = $packages[0].Name
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $name -ne "TeleportMouse-$env:GITHUB_REF_NAME-windows-x64.zip") {
+          if ($env:RELEASE_TAG -and $name -cne "TeleportMouse-$env:RELEASE_TAG-windows-x64.zip") {
             throw 'The tag and package version differ.'
           }
           "name=$name" >> $env:GITHUB_OUTPUT
+          "tag=$env:RELEASE_TAG" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v7
         with:
           path: out/${{ steps.package.outputs.name }}
@@ -44,7 +55,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: github.ref_type == 'tag'
+    if: needs.build.outputs.tag != ''
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -59,7 +70,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PACKAGE: ${{ needs.build.outputs.package }}
+          TAG: ${{ needs.build.outputs.tag }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "out/$PACKAGE" \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" \
+          gh release create "$TAG" "out/$PACKAGE" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" \
             --notes 'Windows x64 便携版。解压后运行 TeleportMouse.exe。'
