@@ -1,0 +1,6 @@
+#include <windows.h>
+#include "resource.h"
+
+1 RT_MANIFEST "TeleportMouse.manifest"
+IDI_TELEPORTMOUSE ICON "TeleportMouse.ico"
+IDI_TELEPORTMOUSE_PAUSED ICON "TeleportMousePaused.ico"

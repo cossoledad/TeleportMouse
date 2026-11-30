@@ -1,0 +1,65 @@
+name: Windows
+
+on:
+  push:
+    branches: [main]
+    tags: ['v[0-9]*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    outputs:
+      package: ${{ steps.package.outputs.name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Configure
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+      - name: Build
+        run: cmake --build build --config Release
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Package
+        id: package
+        shell: pwsh
+        run: |
+          cpack --config build/CPackConfig.cmake -C Release -B out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $packages = @(Get-ChildItem -LiteralPath out -Filter '*.zip' -File)
+          if ($packages.Count -ne 1) { throw 'Expected one portable ZIP.' }
+          $name = $packages[0].Name
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $name -ne "TeleportMouse-$env:GITHUB_REF_NAME-windows-x64.zip") {
+            throw 'The tag and package version differ.'
+          }
+          "name=$name" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v7
+        with:
+          path: out/${{ steps.package.outputs.name }}
+          archive: false
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.build.outputs.package }}
+          path: out
+          skip-decompress: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE: ${{ needs.build.outputs.package }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "out/$PACKAGE" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" \
+            --notes 'Windows x64 便携版。解压后运行 TeleportMouse.exe。'

@@ -1,0 +1,23 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Configure",
+            "type": "process",
+            "command": "cmake",
+            "args": ["-S", ".", "-B", "build", "-A", "x64"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "problemMatcher": []
+        },
+        {
+            "label": "Build Debug",
+            "type": "process",
+            "command": "cmake",
+            "args": ["--build", "build", "--config", "Debug", "--target", "TeleportMouse"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "dependsOn": "Configure",
+            "group": "build",
+            "problemMatcher": ["$msCompile"]
+        }
+    ]
+}

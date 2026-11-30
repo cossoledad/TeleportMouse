@@ -1,0 +1,13 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "TeleportMouse",
+            "type": "cppvsdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/Debug/TeleportMouse.exe",
+            "cwd": "${workspaceFolder}/build/Debug",
+            "preLaunchTask": "Build Debug"
+        }
+    ]
+}

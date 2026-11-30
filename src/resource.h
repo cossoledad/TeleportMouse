@@ -1,0 +1,4 @@
+#pragma once
+
+#define IDI_TELEPORTMOUSE 101
+#define IDI_TELEPORTMOUSE_PAUSED 102
