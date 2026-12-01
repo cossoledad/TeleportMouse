@@ -2,7 +2,8 @@
 
 #include <algorithm>
 #include <array>
-#include <cstdint>
+#include <cstddef>
+#include <optional>
 
 namespace teleport {
 namespace {
@@ -19,6 +20,42 @@ int normalizeAxis(int position, int first, int extent)
     return static_cast<int>(((2 * offset + 1) * 32768) / extent);
 }
 
+struct Landing {
+    Rect area;
+    Point point;
+};
+
+std::optional<Landing> chooseLanding(std::span<const Rect> areas, Point origin, std::mt19937& random)
+{
+    std::vector<double> weights;
+    weights.reserve(areas.size());
+    for (const Rect area : areas) {
+        const double pixels = area.valid() ? static_cast<double>(area.width()) * area.height() : 0;
+        weights.push_back(pixels == 1 && area.contains(origin) ? 0 : pixels);
+    }
+    if (std::ranges::none_of(weights, [](double weight) { return weight > 0; })) {
+        return std::nullopt;
+    }
+
+    std::discrete_distribution<std::size_t> chooseArea(weights.begin(), weights.end());
+    for (;;) {
+        const Rect area = areas[chooseArea(random)];
+        const Point point{randomBetween(random, area.left, area.right - 1),
+                          randomBetween(random, area.top, area.bottom - 1)};
+        if (point == origin) {
+            continue;
+        }
+
+        // Correct for overlapping rectangles so each pixel in the union has equal weight.
+        const auto copies = std::ranges::count_if(areas, [point](Rect candidate) {
+            return candidate.contains(point);
+        });
+        if (copies == 1 || std::uniform_int_distribution<std::ptrdiff_t>(1, copies)(random) == 1) {
+            return Landing{area, point};
+        }
+    }
+}
+
 }
 
 bool Rect::contains(Point point) const
@@ -31,49 +68,27 @@ Point Rect::clamp(Point point) const
     return {std::clamp(point.x, left, right - 1), std::clamp(point.y, top, bottom - 1)};
 }
 
-std::optional<std::size_t> nextMonitor(
-    std::span<const Rect> monitors, Point origin, std::optional<std::size_t> previous)
+Rect Rect::intersect(Rect other) const
 {
-    if (monitors.empty()) {
-        return std::nullopt;
-    }
-
-    const std::size_t first = previous && *previous < monitors.size()
-        ? (*previous + 1) % monitors.size() : 0;
-    std::optional<std::size_t> originMonitor;
-    for (std::size_t offset = 0; offset < monitors.size(); ++offset) {
-        const std::size_t index = (first + offset) % monitors.size();
-        if (!monitors[index].contains(origin)) {
-            return index;
-        }
-        originMonitor = index;
-    }
-    return originMonitor;
+    return {std::max(left, other.left), std::max(top, other.top),
+            std::min(right, other.right), std::min(bottom, other.bottom)};
 }
 
-std::vector<Point> makePath(Rect area, Point origin, MotionMode mode, std::mt19937& random)
+std::uint32_t remainingIdleTime(std::uint32_t now, std::uint32_t lastInput, std::uint32_t requiredIdle)
 {
-    if (!area.valid()) {
+    // The Windows input timestamp and the low tick count wrap at the same boundary.
+    const auto idle = now - lastInput;
+    return requiredIdle - std::min(requiredIdle, idle);
+}
+
+std::vector<Point> makePath(
+    std::span<const Rect> areas, Point origin, MotionMode mode, std::mt19937& random)
+{
+    const auto target = chooseLanding(areas, origin, random);
+    if (!target) {
         return {};
     }
-
-    const int insetX = std::min(96, area.width() / 5);
-    const int insetY = std::min(96, area.height() / 5);
-    Point landing{
-        randomBetween(random, area.left + insetX, area.right - insetX - 1),
-        randomBetween(random, area.top + insetY, area.bottom - insetY - 1)
-    };
-    if (landing == origin) {
-        if (landing.x != area.left) {
-            --landing.x;
-        } else if (area.width() > 1) {
-            ++landing.x;
-        } else if (area.height() > 1) {
-            landing.y += landing.y == area.top ? 1 : -1;
-        } else {
-            return {};
-        }
-    }
+    const auto [area, landing] = *target;
 
     std::vector<Point> path{landing};
     const auto add = [&](Point offset) {
@@ -96,8 +111,9 @@ std::vector<Point> makePath(Rect area, Point origin, MotionMode mode, std::mt199
             {-20, -8}, {-12, -12}, {-4, -8}, {0, 0}
         }};
         const int direction = randomBetween(random, 0, 1) == 0 ? 1 : -1;
+        const int horizontal = landing.x - area.left < area.right - 1 - landing.x ? -1 : 1;
         for (const Point offset : offsets) {
-            add({offset.x, offset.y * direction});
+            add({offset.x * horizontal, offset.y * direction});
         }
         break;
     }

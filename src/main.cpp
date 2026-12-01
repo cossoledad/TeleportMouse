@@ -9,7 +9,7 @@
 
 #include <algorithm>
 #include <array>
-#include <tuple>
+#include <optional>
 #include <utility>
 
 namespace {
@@ -22,7 +22,6 @@ constexpr wchar_t mutexName[] = L"Local\\TeleportMouse.Tray.349E6BF2";
 constexpr UINT trayMessage = WM_APP + 1;
 constexpr UINT_PTR pollTimer = 1;
 constexpr UINT_PTR motionTimer = 2;
-constexpr DWORD automaticIdleMs = 5000;
 constexpr DWORD testIdleMs = 1500;
 constexpr DWORD testDelayMs = 2000;
 
@@ -40,13 +39,6 @@ enum Command : UINT {
     quit,
     firstMode = 1100,
     firstInterval = 1200
-};
-
-struct Monitor {
-    HMONITOR handle;
-    Rect bounds;
-    Rect workArea;
-    bool primary;
 };
 
 struct Motion {
@@ -79,23 +71,21 @@ BOOL CALLBACK collectMonitor(HMONITOR handle, HDC, LPRECT, LPARAM data)
         const Rect bounds = screenRect(info.rcMonitor);
         const Rect workArea = screenRect(info.rcWork);
         if (bounds.valid()) {
-            auto& monitors = *reinterpret_cast<std::vector<Monitor>*>(data);
-            monitors.push_back({handle, bounds, workArea.valid() ? workArea : bounds,
-                                (info.dwFlags & MONITORINFOF_PRIMARY) != 0});
+            auto& areas = *reinterpret_cast<std::vector<Rect>*>(data);
+            areas.push_back(workArea.valid() ? workArea.intersect(bounds) : bounds);
         }
     }
     return TRUE;
 }
 
-std::vector<Monitor> currentMonitors()
+std::vector<Rect> reachableWorkAreas(Rect reachable)
 {
-    std::vector<Monitor> monitors;
-    EnumDisplayMonitors(nullptr, nullptr, collectMonitor, reinterpret_cast<LPARAM>(&monitors));
-    std::ranges::sort(monitors, {}, [](const Monitor& monitor) {
-        return std::tuple{!monitor.primary, monitor.bounds.left, monitor.bounds.top,
-                          monitor.bounds.right, monitor.bounds.bottom};
-    });
-    return monitors;
+    std::vector<Rect> areas;
+    EnumDisplayMonitors(nullptr, nullptr, collectMonitor, reinterpret_cast<LPARAM>(&areas));
+    for (Rect& area : areas) {
+        area = area.intersect(reachable);
+    }
+    return areas;
 }
 
 std::optional<DWORD> lastInputTime()
@@ -214,7 +204,6 @@ private:
             }
             return 0;
         case WM_DISPLAYCHANGE:
-            lastMonitor_ = nullptr;
             finishMotion();
             return 0;
         case WM_SETTINGCHANGE:
@@ -329,9 +318,14 @@ private:
         }
     }
 
+    DWORD intervalMs() const
+    {
+        return static_cast<DWORD>(settings_.intervalSeconds) * 1000;
+    }
+
     void reschedule()
     {
-        nextMotion_ = GetTickCount64() + static_cast<ULONGLONG>(settings_.intervalSeconds) * 1000;
+        nextMotion_ = GetTickCount64() + intervalMs();
     }
 
     void poll()
@@ -359,8 +353,17 @@ private:
         }
 
         const auto lastInput = lastInputTime();
-        const DWORD minimumIdle = manual ? testIdleMs : automaticIdleMs;
-        if (!desktopReady_ || !lastInput || GetTickCount() - *lastInput < minimumIdle) {
+        if (!desktopReady_ || !lastInput) {
+            return;
+        }
+
+        const ULONGLONG checkedAt = GetTickCount64();
+        const auto delay = remainingIdleTime(static_cast<DWORD>(checkedAt), *lastInput,
+                                             manual ? testIdleMs : intervalMs());
+        if (delay != 0) {
+            if (!manual) {
+                nextMotion_ = checkedAt + delay;
+            }
             return;
         }
         reschedule();
@@ -370,28 +373,15 @@ private:
     void startMotion(DWORD lastInput)
     {
         POINT cursor{};
+        RECT clip{};
         const Rect desktop = virtualDesktop();
-        if (!desktop.valid() || !GetCursorPos(&cursor)) {
+        if (!desktop.valid() || !GetCursorPos(&cursor) || !GetClipCursor(&clip)) {
             return;
         }
 
         const Point origin{cursor.x, cursor.y};
-        const auto monitors = currentMonitors();
-        std::vector<Rect> bounds;
-        bounds.reserve(monitors.size());
-        std::optional<std::size_t> previous;
-        for (const Monitor& monitor : monitors) {
-            if (monitor.handle == lastMonitor_) {
-                previous = bounds.size();
-            }
-            bounds.push_back(monitor.bounds);
-        }
-
-        const auto target = nextMonitor(bounds, origin, previous);
-        if (!target) {
-            return;
-        }
-        auto points = makePath(monitors[*target].workArea, origin, settings_.mode, random_);
+        const auto areas = reachableWorkAreas(desktop.intersect(screenRect(clip)));
+        auto points = makePath(areas, origin, settings_.mode, random_);
         if (points.empty()) {
             return;
         }
@@ -400,9 +390,6 @@ private:
         }
         motion_.emplace(Motion{std::move(points), desktop, origin, lastInput});
         advanceMotion();
-        if (motion_) {
-            lastMonitor_ = monitors[*target].handle;
-        }
     }
 
     void advanceMotion()
@@ -617,7 +604,6 @@ private:
     HWND window_ = nullptr;
     HICON activeIcon_ = nullptr;
     HICON pausedIcon_ = nullptr;
-    HMONITOR lastMonitor_ = nullptr;
     UINT taskbarCreated_ = 0;
     bool trayAdded_ = false;
     bool version4_ = false;

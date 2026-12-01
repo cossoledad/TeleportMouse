@@ -1,10 +1,10 @@
 # TeleportMouse
 
-Windows 10/11 x64 便携托盘工具。空闲时跨屏移动鼠标，并保持屏幕唤醒。
+Windows 10/11 x64 便携托盘工具。空闲时随机移动鼠标，并保持屏幕唤醒。
 
 从 [Releases](https://github.com/cossoledad/TeleportMouse/releases/latest) 下载 ZIP，解压后运行 `TeleportMouse.exe`。点击托盘图标可暂停、切换模式、调整间隔或开启登录自启。
 
-默认间隔 30 秒，键鼠空闲 5 秒后才移动，完成后返回原位。**试运行**会在 2 秒后执行一次。设置保存在同目录的 `TeleportMouse.ini`。
+默认间隔 30 秒。每次键鼠操作后重新等待完整间隔，再从所有屏幕的可达工作区域随机选择落点，完成后默认返回原位。**试运行**会在 2 秒后执行一次。设置保存在同目录的 `TeleportMouse.ini`。
 
 ## 构建
 
